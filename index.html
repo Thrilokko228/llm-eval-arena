@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Eval Arena — Output Evaluator &amp; Hallucination Checker</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">📊</div>
+        <div>
+          <h1>LLM Eval Arena</h1>
+          <p class="subtitle">Client-Side Output Evaluator &amp; Hallucination Checker</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="preset-group">
+          <label for="presetSelect" class="sr-only">Load evaluation preset</label>
+          <select id="presetSelect" aria-label="Load evaluation preset">
+            <option value="rag">Preset: RAG QA (Hallucination Test)</option>
+            <option value="summary">Preset: Clinical Summary</option>
+            <option value="policy">Preset: Policy Compliance</option>
+          </select>
+        </div>
+        <button id="swapBtn" type="button" class="btn btn-secondary" title="Swap Model A and Model B">
+          ⇄ Swap A/B
+        </button>
+        <button id="clearBtn" type="button" class="btn btn-ghost" title="Clear all inputs">
+          Clear
+        </button>
+        <button id="evaluateBtn" type="button" class="btn btn-primary">
+          ▶ Run Evaluation
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Reference Inputs -->
+      <section class="panel-grid reference-grid" aria-label="Reference Inputs">
+        <div class="card input-card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="pill pill-context">SOURCE</span>
+              <label for="referenceContext">Reference Context</label>
+            </div>
+            <span class="meta-count" id="contextCount">0 words</span>
+          </div>
+          <p class="field-hint">Source documents or retrieved RAG passages used to check Context Groundedness &amp; hallucinations.</p>
+          <textarea
+            id="referenceContext"
+            rows="6"
+            placeholder="Paste the source context or retrieved passages here..."
+          ></textarea>
+        </div>
+
+        <div class="card input-card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="pill pill-truth">TARGET</span>
+              <label for="groundTruth">Ground Truth</label>
+            </div>
+            <span class="meta-count" id="truthCount">0 words</span>
+          </div>
+          <p class="field-hint">Gold-standard reference answer used to compute ROUGE-L, BLEU-1/2, and N-gram overlap.</p>
+          <textarea
+            id="groundTruth"
+            rows="6"
+            placeholder="Paste the expected reference / ground truth response here..."
+          ></textarea>
+        </div>
+      </section>
+
+      <!-- Candidate Model Outputs -->
+      <section class="panel-grid models-grid" aria-label="Model Responses">
+        <div class="card input-card model-a-card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="model-dot dot-a" aria-hidden="true"></span>
+              <input
+                id="modelAName"
+                class="model-name-input"
+                type="text"
+                value="Model A"
+                aria-label="Model A label"
+                maxlength="32"
+              />
+            </div>
+            <span class="meta-count" id="modelACount">0 words</span>
+          </div>
+          <textarea
+            id="modelAInput"
+            rows="6"
+            placeholder="Paste Model A's generated output here..."
+          ></textarea>
+        </div>
+
+        <div class="card input-card model-b-card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <span class="model-dot dot-b" aria-hidden="true"></span>
+              <input
+                id="modelBName"
+                class="model-name-input"
+                type="text"
+                value="Model B"
+                aria-label="Model B label"
+                maxlength="32"
+              />
+            </div>
+            <span class="meta-count" id="modelBCount">0 words</span>
+          </div>
+          <textarea
+            id="modelBInput"
+            rows="6"
+            placeholder="Paste Model B's generated output here..."
+          ></textarea>
+        </div>
+      </section>
+
+      <!-- Options Bar -->
+      <section class="options-bar card" aria-label="Evaluation Settings">
+        <div class="options-left">
+          <label class="toggle-label">
+            <input type="checkbox" id="liveEvalToggle" checked />
+            <span>Auto-evaluate as you type</span>
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="caseSensitiveToggle" />
+            <span>Case-sensitive matching</span>
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="stemmingToggle" checked />
+            <span>Lightweight normalization (punctuation &amp; plurals)</span>
+          </label>
+        </div>
+        <div class="options-right">
+          <button id="exportJsonBtn" type="button" class="btn btn-secondary btn-sm">Export JSON</button>
+          <button id="copyMarkdownBtn" type="button" class="btn btn-secondary btn-sm">Copy Markdown</button>
+          <span id="copyStatus" class="copy-status" role="status" aria-live="polite"></span>
+        </div>
+      </section>
+
+      <!-- Verdict Banner -->
+      <section id="verdictBanner" class="card verdict-banner" aria-live="polite">
+        <div class="verdict-main">
+          <span class="verdict-kicker">ARENA VERDICT</span>
+          <h2 id="verdictTitle">Ready to evaluate</h2>
+          <p id="verdictSummary">Provide Reference Context, Ground Truth, and both model outputs to view side-by-side scores.</p>
+        </div>
+        <div class="verdict-kpis" id="verdictKpis"></div>
+      </section>
+
+      <!-- Visual Chart + Breakdown -->
+      <section class="results-grid" aria-label="Evaluation Charts and Metrics">
+        <div class="card chart-card">
+          <div class="card-header">
+            <div>
+              <h2>Side-by-Side Metric Comparison</h2>
+              <p class="card-sub">All scores normalized to 0% – 100% (higher is better)</p>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="model-dot dot-a"></span><span id="legendA">Model A</span></span>
+              <span class="legend-item"><span class="model-dot dot-b"></span><span id="legendB">Model B</span></span>
+            </div>
+          </div>
+          <div id="barChartContainer" class="bar-chart-container"></div>
+        </div>
+
+        <div class="card breakdown-card">
+          <div class="card-header">
+            <div>
+              <h2>Detailed Score Breakdown</h2>
+              <p class="card-sub">Precision, recall, F1, brevity penalty &amp; overlap deltas</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="metrics-table" id="metricsTable">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th id="thModelA">Model A</th>
+                  <th id="thModelB">Model B</th>
+                  <th>Delta (A − B)</th>
+                </tr>
+              </thead>
+              <tbody id="metricsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Hallucination & Groundedness Inspector -->
+      <section class="card inspector-card" aria-label="Context Groundedness & Hallucination Inspector">
+        <div class="card-header inspector-header">
+          <div>
+            <h2>Hallucination &amp; Context Groundedness Inspector</h2>
+            <p class="card-sub">
+              Content words &amp; numbers are checked against the <strong>Reference Context</strong>. Highlighted ungrounded tokens may indicate unsupported claims or hallucinations.
+            </p>
+          </div>
+          <div class="inspector-legend">
+            <span class="token-sample token-grounded">Grounded in Context</span>
+            <span class="token-sample token-ungrounded">Ungrounded / Potential Hallucination</span>
+            <span class="token-sample token-stopword">Function / Stopword</span>
+          </div>
+        </div>
+
+        <div class="inspector-grid">
+          <div class="inspector-pane">
+            <div class="inspector-pane-head">
+              <span class="inspector-model-title"><span class="model-dot dot-a"></span><span id="inspectorTitleA">Model A</span></span>
+              <span class="hallucination-badge" id="hallucinationBadgeA">0% hallucination risk</span>
+            </div>
+            <div id="inspectorBodyA" class="inspector-tokens"></div>
+            <div id="ungroundedListA" class="ungrounded-summary"></div>
+          </div>
+
+          <div class="inspector-pane">
+            <div class="inspector-pane-head">
+              <span class="inspector-model-title"><span class="model-dot dot-b"></span><span id="inspectorTitleB">Model B</span></span>
+              <span class="hallucination-badge" id="hallucinationBadgeB">0% hallucination risk</span>
+            </div>
+            <div id="inspectorBodyB" class="inspector-tokens"></div>
+            <div id="ungroundedListB" class="ungrounded-summary"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Methodology Notes -->
+      <section class="card methodology-card" aria-label="Scoring Methodology">
+        <details>
+          <summary>How these metrics are computed locally in your browser</summary>
+          <div class="methodology-grid">
+            <div>
+              <h3>ROUGE-L</h3>
+              <p>Computes the Longest Common Subsequence (LCS) token overlap between each model output and Ground Truth, reporting F1 (harmonic mean of LCS Precision and Recall).</p>
+            </div>
+            <div>
+              <h3>BLEU-1 &amp; BLEU-2</h3>
+              <p>Modified clipped unigram precision (BLEU-1) and geometric mean of clipped unigram + bigram precision (BLEU-2), scaled by the standard exponential brevity penalty against Ground Truth.</p>
+            </div>
+            <div>
+              <h3>N-gram Overlap</h3>
+              <p>Average Jaccard/F1 overlap across 1-gram, 2-gram, and 3-gram sets between the model output and Ground Truth, capturing lexical and phrase fidelity.</p>
+            </div>
+            <div>
+              <h3>Context Groundedness</h3>
+              <p>Extracts informative content tokens (excluding common stopwords) from the model output and measures the weighted share supported by Reference Context unigrams (70%) and content bigrams (30%). Higher groundedness means lower hallucination risk.</p>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>100% Client-Side • Zero API Keys or External Network Calls • Built for Hugging Face Spaces</span>
+    </footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
